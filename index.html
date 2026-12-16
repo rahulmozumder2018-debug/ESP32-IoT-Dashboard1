@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESP32 IoT Monitor</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root { --bg:#0b1220; --panel:#131e31; --muted:#9aabc4; --text:#edf4ff; --cyan:#36c5f0; --green:#35d39a; --orange:#ffb454; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:Inter,Segoe UI,Arial,sans-serif; color:var(--text); background:radial-gradient(circle at top left,#1a3151 0,#0b1220 45%); min-height:100vh; }
+    .wrap { max-width:1100px; margin:auto; padding:32px 20px 50px; }
+    header { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:28px; }
+    h1 { margin:0; font-size:clamp(25px,4vw,36px); letter-spacing:-.7px; }
+    .sub { color:var(--muted); margin-top:7px; font-size:14px; }
+    .badge { border:1px solid #29415e; color:#b8d5f5; background:#13243a; padding:9px 13px; border-radius:30px; font-size:12px; }
+    .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
+    .card { background:linear-gradient(145deg,rgba(25,39,61,.97),rgba(16,27,44,.97)); border:1px solid #263951; border-radius:20px; padding:22px; box-shadow:0 15px 40px #0002; }
+    .metric { min-height:185px; position:relative; overflow:hidden; }
+    .metric:after { content:""; position:absolute; width:150px; height:150px; border-radius:50%; right:-50px; top:-60px; background:var(--glow); opacity:.10; }
+    .label { color:var(--muted); font-size:14px; }
+    .value { font-size:clamp(42px,7vw,58px); font-weight:750; letter-spacing:-2px; margin:17px 0 4px; }
+    .unit { font-size:20px; color:var(--muted); font-weight:500; }
+    .hint { color:var(--muted); font-size:12px; }
+    .temp { --glow:var(--orange); } .humid { --glow:var(--cyan); }
+    .temp .value { color:var(--orange); } .humid .value { color:var(--cyan); }
+    .section { margin-top:18px; }
+    .section h2 { font-size:17px; margin:0 0 16px; }
+    .chartbox { height:270px; }
+    .statusrow { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+    .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--green); margin-right:7px; box-shadow:0 0 12px var(--green); }
+    #status { color:var(--green); font-size:13px; }
+    #updated { color:var(--muted); font-size:13px; }
+    .login { max-width:420px; margin:60px auto; }
+    input { width:100%; padding:13px 14px; margin:8px 0; border:1px solid #30445e; border-radius:10px; background:#0d1829; color:white; font-size:15px; }
+    button { padding:12px 18px; border:0; border-radius:10px; background:var(--cyan); color:#071421; font-weight:700; cursor:pointer; }
+    button.secondary { background:#263951; color:var(--text); }
+    .actions { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+    #loginError { color:#ff8585; font-size:13px; min-height:18px; }
+    .hidden { display:none !important; }
+    footer { text-align:center; color:#71839c; font-size:12px; margin-top:25px; }
+    @media(max-width:650px) { .grid { grid-template-columns:1fr; } .wrap { padding:22px 14px 35px; } }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section id="loginPanel" class="card login">
+      <h1>IoT Monitor</h1>
+      <p class="sub">Sign in to view your ESP32 sensor dashboard.</p>
+      <form id="loginForm">
+        <input id="email" type="email" placeholder="Firebase account email" autocomplete="username" required />
+        <input id="password" type="password" placeholder="Password" autocomplete="current-password" required />
+        <button type="submit">Sign in</button>
+      </form>
+      <p id="loginError"></p>
+    </section>
+
+    <section id="dashboard" class="hidden">
+      <header>
+        <div>
+          <h1>ESP32 IoT Monitor</h1>
+          <div class="sub">Real-time temperature and humidity monitoring</div>
+        </div>
+        <div class="actions">
+          <span class="badge">DHT11 · ESP32 · Firebase</span>
+          <button class="secondary" id="logoutBtn">Sign out</button>
+        </div>
+      </header>
+
+      <div class="grid">
+        <article class="card metric temp">
+          <div class="label">TEMPERATURE</div>
+          <div class="value"><span id="temperature">--</span><span class="unit"> °C</span></div>
+          <div class="hint">Current sensor reading</div>
+        </article>
+        <article class="card metric humid">
+          <div class="label">HUMIDITY</div>
+          <div class="value"><span id="humidity">--</span><span class="unit"> %</span></div>
+          <div class="hint">Current relative humidity</div>
+        </article>
+      </div>
+
+      <article class="card section">
+        <div class="statusrow">
+          <h2>Live Sensor Trends</h2>
+          <div><span class="dot"></span><span id="status">Connecting...</span></div>
+        </div>
+        <div class="chartbox"><canvas id="tempChart"></canvas></div>
+        <div class="chartbox" style="margin-top:18px"><canvas id="humidityChart"></canvas></div>
+      </article>
+
+      <article class="card section statusrow">
+        <div><div class="label">LAST UPDATED</div><div id="updated" style="margin-top:7px">Waiting for data...</div></div>
+        <div class="hint">Database path: /SensorData</div>
+      </article>
+    </section>
+    <footer>ESP32 + DHT11 Environmental Monitoring System</footer>
+  </main>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    // Firebase Web App configuration
+    const firebaseConfig = {
+      apiKey: ""AIzaSyBU5aclmLeeaPAjLGxp6sy5Vfldiza71kw",
+      authDomain: "esp32-iot-dashboard-64e2b.firebaseapp.com",
+      databaseURL: "https://esp32-iot-dashboard-64e2b-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "esp32-iot-dashboard-64e2b",
+      storageBucket: "esp32-iot-dashboard-64e2b.firebasestorage.app",
+      messagingSenderId: "1044333415962",
+      appId: "1:1044333415962:web:74d0dd12ff583f923b8ba3"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getDatabase(app);
+
+    const loginPanel = document.getElementById("loginPanel");
+    const dashboard = document.getElementById("dashboard");
+    const loginError = document.getElementById("loginError");
+    let stopListening = null;
+
+    const commonOptions = {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      plugins: { legend: { labels: { color: "#dce8f7" } } },
+      scales: {
+        x: { ticks: { color: "#9aabc4", maxTicksLimit: 8 }, grid: { color: "#263951" } },
+        y: { ticks: { color: "#9aabc4" }, grid: { color: "#263951" } }
+      }
+    };
+    const tempChart = new Chart(document.getElementById("tempChart"), {
+      type: "line",
+      data: { labels: [], datasets: [{ label: "Temperature (°C)", data: [], borderColor: "#ffb454", backgroundColor: "#ffb45422", fill: true, tension: .3, pointRadius: 2 }] },
+      options: commonOptions
+    });
+    const humidityChart = new Chart(document.getElementById("humidityChart"), {
+      type: "line",
+      data: { labels: [], datasets: [{ label: "Humidity (%)", data: [], borderColor: "#36c5f0", backgroundColor: "#36c5f022", fill: true, tension: .3, pointRadius: 2 }] },
+      options: commonOptions
+    });
+
+    function showSensorData(data) {
+      if (!data || data.Temperature === undefined || data.Humidity === undefined) {
+        document.getElementById("status").textContent = "Waiting for sensor data";
+        return;
+      }
+      const t = Number(data.Temperature);
+      const h = Number(data.Humidity);
+      document.getElementById("temperature").textContent = t.toFixed(1);
+      document.getElementById("humidity").textContent = h.toFixed(1);
+      document.getElementById("status").textContent = "Connected · receiving data";
+
+      let timeText = new Date().toLocaleTimeString();
+      if (typeof data.Timestamp === "number") timeText = new Date(data.Timestamp).toLocaleString();
+      document.getElementById("updated").textContent = timeText;
+
+      // This chart keeps the latest 20 readings in this browser session.
+      [tempChart, humidityChart].forEach(chart => {
+        chart.data.labels.push(new Date().toLocaleTimeString());
+        chart.data.datasets[0].data.push(chart === tempChart ? t : h);
+        if (chart.data.labels.length > 20) {
+          chart.data.labels.shift();
+          chart.data.datasets[0].data.shift();
+        }
+        chart.update();
+      });
+    }
+
+    document.getElementById("loginForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      loginError.textContent = "";
+      try {
+        await signInWithEmailAndPassword(auth,
+          document.getElementById("email").value.trim(),
+          document.getElementById("password").value);
+      } catch (error) {
+        loginError.textContent = "Login failed: " + error.message;
+      }
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", () => signOut(auth));
+
+    onAuthStateChanged(auth, user => {
+      if (stopListening) { stopListening(); stopListening = null; }
+      loginPanel.classList.toggle("hidden", !!user);
+      dashboard.classList.toggle("hidden", !user);
+      if (user) {
+        document.getElementById("status").textContent = "Connecting...";
+        stopListening = onValue(ref(db, "SensorData"), snapshot => {
+          showSensorData(snapshot.val());
+        }, error => {
+          document.getElementById("status").textContent = "Database error: " + error.message;
+        });
+      }
+    });
+  </script>
+</body>
+</html>
